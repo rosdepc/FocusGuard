@@ -1,6 +1,5 @@
 package com.focusguard.app;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -10,11 +9,12 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -25,15 +25,20 @@ import android.widget.Space;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends android.app.Activity {
+    private static final long ACCESSIBILITY_RECHECK_DELAY_MILLIS = 1_000L;
+
     private LinearLayout root;
     private int selectedMinutes = 25;
     private EditText taskInput;
     private TextView durationLabel;
     private String taskDraft = "";
+    private final Handler accessibilityStatusHandler = new Handler(Looper.getMainLooper());
+    private final Runnable accessibilityStatusRefresh = () -> {
+        if (!isFinishing() && !isDestroyed()) render();
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,8 +69,20 @@ public class MainActivity extends android.app.Activity {
         }
         TaskVisibility.setExcludedFromRecents(this, false);
         render();
+        accessibilityStatusHandler.removeCallbacks(accessibilityStatusRefresh);
+        if (AccessibilityAccess.currentState(this)
+                == AccessibilityServiceHealth.State.DISCONNECTED) {
+            accessibilityStatusHandler.postDelayed(
+                    accessibilityStatusRefresh, ACCESSIBILITY_RECHECK_DELAY_MILLIS);
+        }
         DevicePolicyHelper.ensureOwnerPolicies(this);
         DevicePolicyHelper.reconcileDailyLimits(this);
+    }
+
+    @Override
+    protected void onPause() {
+        accessibilityStatusHandler.removeCallbacks(accessibilityStatusRefresh);
+        super.onPause();
     }
 
     private void render() {
@@ -195,8 +212,7 @@ public class MainActivity extends android.app.Activity {
 
         addPermissionRow(card, "使用情况访问", "统计各应用今日前台时长",
                 UsageAccess.isGranted(this), v -> openUsageAccess());
-        addPermissionRow(card, "应用拦截服务", "识别前台应用并显示拦截页",
-                isAccessibilityEnabled(), v -> showAccessibilityDisclosure());
+        addAccessibilityPermissionRow(card);
         addPermissionRow(card, "显示在其他应用上层", "超限时显示全屏专注守门页面",
                 Settings.canDrawOverlays(this), v -> openOverlayAccess());
         addPermissionRow(card, "系统级严格模式", "专用设备可启用锁定任务与应用暂停",
@@ -245,13 +261,75 @@ public class MainActivity extends android.app.Activity {
         parent.addView(row, Ui.matchWrap(this, 18));
     }
 
+    private void addAccessibilityPermissionRow(LinearLayout parent) {
+        AccessibilityServiceHealth.State state = AccessibilityAccess.currentState(this);
+        String status;
+        String detail;
+        String actionLabel;
+        int background;
+        int foreground;
+        if (state == AccessibilityServiceHealth.State.RUNNING) {
+            status = "已运行";
+            detail = "识别前台应用并显示拦截页";
+            actionLabel = "已运行";
+            background = Color.rgb(232, 245, 233);
+            foreground = Ui.SUCCESS;
+        } else if (state == AccessibilityServiceHealth.State.DISCONNECTED) {
+            status = "已开启但未运行";
+            detail = "系统开关仍开启，请关闭后重新开启";
+            actionLabel = "修复";
+            background = Color.rgb(255, 235, 238);
+            foreground = Ui.DANGER;
+        } else {
+            status = "未开启";
+            detail = "开启后才能识别并拦截受限应用";
+            actionLabel = "去开启";
+            background = Ui.BRAND_SOFT;
+            foreground = Ui.BRAND_DARK;
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout textColumn = new LinearLayout(this);
+        textColumn.setOrientation(LinearLayout.VERTICAL);
+        textColumn.addView(Ui.text(this, "应用拦截服务", 16, Ui.TEXT, true));
+        textColumn.addView(Ui.text(this, status + " · " + detail, 12, Ui.MUTED, false),
+                Ui.matchWrap(this, 3));
+        row.addView(textColumn, Ui.weighted(1));
+        Button action = Ui.button(this, actionLabel, background, foreground);
+        action.setMinWidth(Ui.dp(this, 86));
+        action.setEnabled(state.needsUserAction());
+        action.setOnClickListener(v -> {
+            if (state == AccessibilityServiceHealth.State.DISABLED) {
+                showAccessibilityDisclosure();
+            } else if (state == AccessibilityServiceHealth.State.DISCONNECTED) {
+                showAccessibilityRepairHelp();
+            }
+        });
+        row.addView(action);
+        parent.addView(row, Ui.matchWrap(this, 18));
+    }
+
     private void requestStart() {
         if (selectedMinutes <= 0) return;
-        if (!isAccessibilityEnabled() && !DevicePolicyHelper.isDeviceOwner(this)) {
+        AccessibilityServiceHealth.State state = AccessibilityAccess.currentState(this);
+        if (state != AccessibilityServiceHealth.State.RUNNING
+                && !DevicePolicyHelper.isDeviceOwner(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("先开启应用拦截服务")
-                    .setMessage("未开启时只能显示计时页，按 Home 键仍可离开。开启后，锁机期间会自动回到专注页。")
-                    .setPositiveButton("去开启", (dialog, which) -> showAccessibilityDisclosure())
+                    .setMessage(state == AccessibilityServiceHealth.State.DISCONNECTED
+                            ? "应用拦截服务已开启但尚未运行，请关闭后重新开启。"
+                            : "未开启时只能显示计时页，按 Home 键仍可离开。开启后，锁机期间会自动回到专注页。")
+                    .setPositiveButton(state == AccessibilityServiceHealth.State.DISCONNECTED
+                                    ? "修复" : "去开启",
+                            (dialog, which) -> {
+                                if (state == AccessibilityServiceHealth.State.DISCONNECTED) {
+                                    showAccessibilityRepairHelp();
+                                } else {
+                                    showAccessibilityDisclosure();
+                                }
+                            })
                     .setNeutralButton("软锁体验", (dialog, which) -> beginSession())
                     .setNegativeButton("取消", null)
                     .show();
@@ -363,7 +441,8 @@ public class MainActivity extends android.app.Activity {
 
     private boolean limitProtectionReady() {
         return LimitProtectionHealth.isReady(UsageAccess.isGranted(this),
-                isAccessibilityEnabled(), Settings.canDrawOverlays(this));
+                AccessibilityAccess.currentState(this) == AccessibilityServiceHealth.State.RUNNING,
+                Settings.canDrawOverlays(this));
     }
 
     private String resetTimeText() {
@@ -426,20 +505,4 @@ public class MainActivity extends android.app.Activity {
                 .show();
     }
 
-    private boolean isAccessibilityEnabled() {
-        AccessibilityManager manager = (AccessibilityManager)
-                getSystemService(Context.ACCESSIBILITY_SERVICE);
-        if (manager == null) return false;
-        List<AccessibilityServiceInfo> enabled = manager.getEnabledAccessibilityServiceList(
-                AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
-        for (AccessibilityServiceInfo info : enabled) {
-            if (info.getResolveInfo() != null && info.getResolveInfo().serviceInfo != null
-                    && getPackageName().equals(info.getResolveInfo().serviceInfo.packageName)
-                    && FocusAccessibilityService.class.getName()
-                    .equals(info.getResolveInfo().serviceInfo.name)) {
-                return true;
-            }
-        }
-        return false;
-    }
 }

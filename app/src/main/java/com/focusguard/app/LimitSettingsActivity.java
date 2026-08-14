@@ -381,12 +381,19 @@ public class LimitSettingsActivity extends android.app.Activity {
 
     private boolean protectionReady() {
         return LimitProtectionHealth.isReady(UsageAccess.isGranted(this),
-                FocusAccessibilityService.isConnected(), Settings.canDrawOverlays(this));
+                AccessibilityAccess.currentState(this) == AccessibilityServiceHealth.State.RUNNING,
+                Settings.canDrawOverlays(this));
     }
 
     private String missingProtectionText() {
         if (!UsageAccess.isGranted(this)) return "需要“使用情况访问”";
-        if (!FocusAccessibilityService.isConnected()) return "需要开启“应用拦截服务”";
+        AccessibilityServiceHealth.State state = AccessibilityAccess.currentState(this);
+        if (state == AccessibilityServiceHealth.State.DISABLED) {
+            return "需要开启“应用拦截服务”";
+        }
+        if (state == AccessibilityServiceHealth.State.DISCONNECTED) {
+            return "“应用拦截服务”已开启但未运行，请关闭后重新开启";
+        }
         if (!Settings.canDrawOverlays(this)) return "需要开启“显示在其他应用上层”";
         return "限额保护权限异常";
     }
@@ -395,7 +402,8 @@ public class LimitSettingsActivity extends android.app.Activity {
         Intent intent;
         if (!UsageAccess.isGranted(this)) {
             intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
-        } else if (!FocusAccessibilityService.isConnected()) {
+        } else if (AccessibilityAccess.currentState(this)
+                != AccessibilityServiceHealth.State.RUNNING) {
             intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
         } else if (!Settings.canDrawOverlays(this)) {
             intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
