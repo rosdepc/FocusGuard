@@ -275,7 +275,7 @@ public final class ProtectionService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("专注守门保护运行中")
+                .setContentTitle("专注度卫士保护运行中")
                 .setContentText(LimitProtectionHealth.notificationText(ready))
                 .setContentIntent(openApp)
                 .setCategory(Notification.CATEGORY_SERVICE)

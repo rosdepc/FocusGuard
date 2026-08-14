@@ -92,7 +92,7 @@ public class MainActivity extends android.app.Activity {
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "专注守门", 30, Ui.TEXT, true);
+        TextView title = Ui.text(this, "专注度卫士", 30, Ui.TEXT, true);
         titleRow.addView(title, Ui.weighted(1));
         TextView badge = Ui.badge(this,
                 DevicePolicyHelper.isDeviceOwner(this) ? "严格模式" : "本机模式",
@@ -213,7 +213,7 @@ public class MainActivity extends android.app.Activity {
         addPermissionRow(card, "使用情况访问", "统计各应用今日前台时长",
                 UsageAccess.isGranted(this), v -> openUsageAccess());
         addAccessibilityPermissionRow(card);
-        addPermissionRow(card, "显示在其他应用上层", "超限时显示全屏专注守门页面",
+        addPermissionRow(card, "显示在其他应用上层", "超限时显示全屏专注度卫士页面",
                 Settings.canDrawOverlays(this), v -> openOverlayAccess());
         addPermissionRow(card, "系统级严格模式", "专用设备可启用锁定任务与应用暂停",
                 DevicePolicyHelper.isDeviceOwner(this), v -> showOwnerInstructions());
@@ -426,12 +426,12 @@ public class MainActivity extends android.app.Activity {
     private void showBackgroundProtectionHelp() {
         new AlertDialog.Builder(this)
                 .setTitle("保持限额保护运行")
-                .setMessage("专注守门已经使用前台保护服务，正常从最近任务上划删除不会停止限额。\n\n"
+                .setMessage("专注度卫士已经使用前台保护服务，正常从最近任务上划删除不会停止限额。\n\n"
                         + "部分手机还需要在系统应用管理中允许：\n"
                         + "• 自启动或关联启动\n"
                         + "• 后台运行\n"
                         + "• 电池使用设为“不限制”\n\n"
-                        + "这些选项由手机厂商管理，专注守门无法可靠读取其开关状态。")
+                        + "这些选项由手机厂商管理，专注度卫士无法可靠读取其开关状态。")
                 .setPositiveButton("打开应用信息", (dialog, which) ->
                         startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.parse("package:" + getPackageName()))))
@@ -457,7 +457,7 @@ public class MainActivity extends android.app.Activity {
                         + "请依次操作：\n"
                         + "1. 打开本应用的“应用信息”；\n"
                         + "2. 点击右上角菜单，选择“允许受限设置”；\n"
-                        + "3. 返回“无障碍”设置，重新开启“专注守门 · 应用拦截服务”。\n\n"
+                        + "3. 返回“无障碍”设置，重新开启“专注度卫士 · 应用拦截服务”。\n\n"
                         + "不同品牌的菜单名称可能略有差异。")
                 .setPositiveButton("打开应用信息", (dialog, which) -> {
                     Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -471,7 +471,7 @@ public class MainActivity extends android.app.Activity {
     private void showAccessibilityDisclosure() {
         new AlertDialog.Builder(this)
                 .setTitle("应用拦截服务说明")
-                .setMessage("专注守门会识别当前打开的是哪个应用，用于在锁机期间带回专注页，或在每日限额用完时显示拦截页。"
+                .setMessage("专注度卫士会识别当前打开的是哪个应用，用于在锁机期间带回专注页，或在每日限额用完时显示拦截页。"
                         + "\n\n不会读取页面文字、输入内容或通知，也不会上传应用使用记录。你可以随时在系统设置中关闭。")
                 .setPositiveButton("同意并去开启", (dialog, which) -> {
                     try {
@@ -489,7 +489,7 @@ public class MainActivity extends android.app.Activity {
         new AlertDialog.Builder(this)
                 .setTitle(DevicePolicyHelper.isDeviceOwner(this) ? "严格模式已开启" : "系统级严格模式")
                 .setMessage((DevicePolicyHelper.isDeviceOwner(this)
-                        ? "当前设备已由专注守门管理。锁机将使用系统锁定任务，超额应用会被系统暂停。"
+                        ? "当前设备已由专注度卫士管理。锁机将使用系统锁定任务，超额应用会被系统暂停。"
                         : "仅在全新模拟器或已恢复出厂、未添加账号的专用设备上使用。安装调试版后，通过电脑执行：\n\n" + command)
                         + "\n\n设备所有者配置可能需要恢复出厂才能撤销，请勿在主力手机上尝试。")
                 .setPositiveButton(DevicePolicyHelper.isDeviceOwner(this) ? "知道了" : "复制命令", (dialog, which) -> {
