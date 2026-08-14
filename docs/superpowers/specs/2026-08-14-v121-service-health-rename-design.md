@@ -2,7 +2,7 @@
 
 ## 背景
 
-用户在 vivo 设备的无障碍设置中再次看到“此服务出现故障”，而 FocusGuard 首页仍把“应用拦截服务”显示为“已开启”。当前首页只检查服务组件是否存在于系统的已启用列表；限额执行则依赖 `FocusAccessibilityService.onServiceConnected()` 建立的实时连接。系统开关已启用但服务进程或 Binder 已死亡时，这两个状态会不一致。
+用户在 vivo 设备的无障碍设置中再次看到“此服务出现故障”，而 FocusGuard 首页随后把“应用拦截服务”显示为“已开启”。当前首页调用 `AccessibilityManager.getEnabledAccessibilityServiceList()`；AOSP 的实现主要从已绑定服务集合返回结果，它不能独立表示设置数据库中的开关是否仍被勾选。限额执行则依赖 `FocusAccessibilityService.onServiceConnected()` 建立的实时连接。要准确区分“开关仍开着但服务未连接”，必须分别读取持久化开关和实时连接两个信号。
 
 AOSP 将该情况标记为无障碍服务 `crashed`：服务仍在启用列表中，但连接已死亡并等待系统重启。Android 普通应用不能直接开启或重启无障碍授权，只能等待系统重绑，或引导用户在系统设置中关闭后重新开启。最近任务上划按标准 Android 行为只移除 Activity 任务；vivo 等厂商的后台清理可能进一步终止应用进程，但应用不能可靠读取或覆盖厂商策略。
 
@@ -31,9 +31,10 @@ AOSP 将该情况标记为无障碍服务 `crashed`：服务仍在启用列表�
 
 ### 应用现状
 
-- `MainActivity.isAccessibilityEnabled()` 查询系统已启用服务列表，适合判断“用户是否打开开关”。
+- `MainActivity.isAccessibilityEnabled()` 调用 `getEnabledAccessibilityServiceList()`；在 AOSP 中该列表来自当前绑定服务，不能可靠区分“开关关闭”和“开关仍开但连接死亡”。
+- `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` 保存用户勾选的服务组件，适合判断持久化开关状态。
 - `FocusAccessibilityService.isConnected()` 查询当前进程中的实时服务实例，适合判断“服务是否已完成系统绑定”。
-- 首页当前只使用前者，所以会把“已启用但连接已死亡”错误显示为“已开启”。
+- 首页当前没有同时使用后两个独立信号，因此无法显示“已开启但未运行”这一状态。
 - 限额执行已使用后者，因此服务断开时不会假装拦截成功。
 
 ### 可观测限制
@@ -59,7 +60,7 @@ AOSP 将该情况标记为无障碍服务 `crashed`：服务仍在启用列表�
 
 新增 Android 桥接组件，负责：
 
-1. 通过 `AccessibilityManager.getEnabledAccessibilityServiceList()` 判断 FocusGuard 服务组件是否启用。
+1. 读取 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`，按 `ComponentName` 解析并判断 FocusGuard 服务组件是否仍在用户勾选列表中；不使用字符串子串匹配。
 2. 读取 `FocusAccessibilityService.isConnected()`。
 3. 调用 `AccessibilityServiceHealth.evaluate(enabled, connected)` 返回统一状态。
 
