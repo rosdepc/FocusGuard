@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">专注守门</string>
+    <string name="accessibility_label">专注守门 · 应用拦截服务</string>
+    <string name="accessibility_description">仅在本机识别当前打开的应用，用于执行专注锁机和每日应用限额；不读取或上传页面内容。</string>
+    <string name="device_admin_description">用于专用设备上的系统级锁定任务和应用暂停。普通用户无需开启。</string>
+</resources>
