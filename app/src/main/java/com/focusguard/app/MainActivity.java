@@ -1,6 +1,5 @@
 package com.focusguard.app;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -10,11 +9,12 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -25,15 +25,20 @@ import android.widget.Space;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends android.app.Activity {
+    private static final long ACCESSIBILITY_RECHECK_DELAY_MILLIS = 1_000L;
+
     private LinearLayout root;
     private int selectedMinutes = 25;
     private EditText taskInput;
     private TextView durationLabel;
     private String taskDraft = "";
+    private final Handler accessibilityStatusHandler = new Handler(Looper.getMainLooper());
+    private final Runnable accessibilityStatusRefresh = () -> {
+        if (!isFinishing() && !isDestroyed()) render();
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,8 +69,20 @@ public class MainActivity extends android.app.Activity {
         }
         TaskVisibility.setExcludedFromRecents(this, false);
         render();
+        accessibilityStatusHandler.removeCallbacks(accessibilityStatusRefresh);
+        if (AccessibilityAccess.currentState(this)
+                == AccessibilityServiceHealth.State.DISCONNECTED) {
+            accessibilityStatusHandler.postDelayed(
+                    accessibilityStatusRefresh, ACCESSIBILITY_RECHECK_DELAY_MILLIS);
+        }
         DevicePolicyHelper.ensureOwnerPolicies(this);
         DevicePolicyHelper.reconcileDailyLimits(this);
+    }
+
+    @Override
+    protected void onPause() {
+        accessibilityStatusHandler.removeCallbacks(accessibilityStatusRefresh);
+        super.onPause();
     }
 
     private void render() {
@@ -75,7 +92,7 @@ public class MainActivity extends android.app.Activity {
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "专注守门", 30, Ui.TEXT, true);
+        TextView title = Ui.text(this, "专注度卫士", 30, Ui.TEXT, true);
         titleRow.addView(title, Ui.weighted(1));
         TextView badge = Ui.badge(this,
                 DevicePolicyHelper.isDeviceOwner(this) ? "严格模式" : "本机模式",
@@ -195,9 +212,8 @@ public class MainActivity extends android.app.Activity {
 
         addPermissionRow(card, "使用情况访问", "统计各应用今日前台时长",
                 UsageAccess.isGranted(this), v -> openUsageAccess());
-        addPermissionRow(card, "应用拦截服务", "识别前台应用并显示拦截页",
-                isAccessibilityEnabled(), v -> showAccessibilityDisclosure());
-        addPermissionRow(card, "显示在其他应用上层", "超限时显示全屏专注守门页面",
+        addAccessibilityPermissionRow(card);
+        addPermissionRow(card, "显示在其他应用上层", "超限时显示全屏专注度卫士页面",
                 Settings.canDrawOverlays(this), v -> openOverlayAccess());
         addPermissionRow(card, "系统级严格模式", "专用设备可启用锁定任务与应用暂停",
                 DevicePolicyHelper.isDeviceOwner(this), v -> showOwnerInstructions());
@@ -245,13 +261,75 @@ public class MainActivity extends android.app.Activity {
         parent.addView(row, Ui.matchWrap(this, 18));
     }
 
+    private void addAccessibilityPermissionRow(LinearLayout parent) {
+        AccessibilityServiceHealth.State state = AccessibilityAccess.currentState(this);
+        String status;
+        String detail;
+        String actionLabel;
+        int background;
+        int foreground;
+        if (state == AccessibilityServiceHealth.State.RUNNING) {
+            status = "已运行";
+            detail = "识别前台应用并显示拦截页";
+            actionLabel = "已运行";
+            background = Color.rgb(232, 245, 233);
+            foreground = Ui.SUCCESS;
+        } else if (state == AccessibilityServiceHealth.State.DISCONNECTED) {
+            status = "已开启但未运行";
+            detail = "系统开关仍开启，请关闭后重新开启";
+            actionLabel = "修复";
+            background = Color.rgb(255, 235, 238);
+            foreground = Ui.DANGER;
+        } else {
+            status = "未开启";
+            detail = "开启后才能识别并拦截受限应用";
+            actionLabel = "去开启";
+            background = Ui.BRAND_SOFT;
+            foreground = Ui.BRAND_DARK;
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout textColumn = new LinearLayout(this);
+        textColumn.setOrientation(LinearLayout.VERTICAL);
+        textColumn.addView(Ui.text(this, "应用拦截服务", 16, Ui.TEXT, true));
+        textColumn.addView(Ui.text(this, status + " · " + detail, 12, Ui.MUTED, false),
+                Ui.matchWrap(this, 3));
+        row.addView(textColumn, Ui.weighted(1));
+        Button action = Ui.button(this, actionLabel, background, foreground);
+        action.setMinWidth(Ui.dp(this, 86));
+        action.setEnabled(state.needsUserAction());
+        action.setOnClickListener(v -> {
+            if (state == AccessibilityServiceHealth.State.DISABLED) {
+                showAccessibilityDisclosure();
+            } else if (state == AccessibilityServiceHealth.State.DISCONNECTED) {
+                showAccessibilityRepairHelp();
+            }
+        });
+        row.addView(action);
+        parent.addView(row, Ui.matchWrap(this, 18));
+    }
+
     private void requestStart() {
         if (selectedMinutes <= 0) return;
-        if (!isAccessibilityEnabled() && !DevicePolicyHelper.isDeviceOwner(this)) {
+        AccessibilityServiceHealth.State state = AccessibilityAccess.currentState(this);
+        if (state != AccessibilityServiceHealth.State.RUNNING
+                && !DevicePolicyHelper.isDeviceOwner(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("先开启应用拦截服务")
-                    .setMessage("未开启时只能显示计时页，按 Home 键仍可离开。开启后，锁机期间会自动回到专注页。")
-                    .setPositiveButton("去开启", (dialog, which) -> showAccessibilityDisclosure())
+                    .setMessage(state == AccessibilityServiceHealth.State.DISCONNECTED
+                            ? "应用拦截服务已开启但尚未运行，请关闭后重新开启。"
+                            : "未开启时只能显示计时页，按 Home 键仍可离开。开启后，锁机期间会自动回到专注页。")
+                    .setPositiveButton(state == AccessibilityServiceHealth.State.DISCONNECTED
+                                    ? "修复" : "去开启",
+                            (dialog, which) -> {
+                                if (state == AccessibilityServiceHealth.State.DISCONNECTED) {
+                                    showAccessibilityRepairHelp();
+                                } else {
+                                    showAccessibilityDisclosure();
+                                }
+                            })
                     .setNeutralButton("软锁体验", (dialog, which) -> beginSession())
                     .setNegativeButton("取消", null)
                     .show();
@@ -348,12 +426,12 @@ public class MainActivity extends android.app.Activity {
     private void showBackgroundProtectionHelp() {
         new AlertDialog.Builder(this)
                 .setTitle("保持限额保护运行")
-                .setMessage("专注守门已经使用前台保护服务，正常从最近任务上划删除不会停止限额。\n\n"
+                .setMessage("专注度卫士已经使用前台保护服务，正常从最近任务上划删除不会停止限额。\n\n"
                         + "部分手机还需要在系统应用管理中允许：\n"
                         + "• 自启动或关联启动\n"
                         + "• 后台运行\n"
                         + "• 电池使用设为“不限制”\n\n"
-                        + "这些选项由手机厂商管理，专注守门无法可靠读取其开关状态。")
+                        + "这些选项由手机厂商管理，专注度卫士无法可靠读取其开关状态。")
                 .setPositiveButton("打开应用信息", (dialog, which) ->
                         startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.parse("package:" + getPackageName()))))
@@ -363,7 +441,8 @@ public class MainActivity extends android.app.Activity {
 
     private boolean limitProtectionReady() {
         return LimitProtectionHealth.isReady(UsageAccess.isGranted(this),
-                isAccessibilityEnabled(), Settings.canDrawOverlays(this));
+                AccessibilityAccess.currentState(this) == AccessibilityServiceHealth.State.RUNNING,
+                Settings.canDrawOverlays(this));
     }
 
     private String resetTimeText() {
@@ -378,7 +457,7 @@ public class MainActivity extends android.app.Activity {
                         + "请依次操作：\n"
                         + "1. 打开本应用的“应用信息”；\n"
                         + "2. 点击右上角菜单，选择“允许受限设置”；\n"
-                        + "3. 返回“无障碍”设置，重新开启“专注守门 · 应用拦截服务”。\n\n"
+                        + "3. 返回“无障碍”设置，重新开启“专注度卫士 · 应用拦截服务”。\n\n"
                         + "不同品牌的菜单名称可能略有差异。")
                 .setPositiveButton("打开应用信息", (dialog, which) -> {
                     Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -392,7 +471,7 @@ public class MainActivity extends android.app.Activity {
     private void showAccessibilityDisclosure() {
         new AlertDialog.Builder(this)
                 .setTitle("应用拦截服务说明")
-                .setMessage("专注守门会识别当前打开的是哪个应用，用于在锁机期间带回专注页，或在每日限额用完时显示拦截页。"
+                .setMessage("专注度卫士会识别当前打开的是哪个应用，用于在锁机期间带回专注页，或在每日限额用完时显示拦截页。"
                         + "\n\n不会读取页面文字、输入内容或通知，也不会上传应用使用记录。你可以随时在系统设置中关闭。")
                 .setPositiveButton("同意并去开启", (dialog, which) -> {
                     try {
@@ -410,7 +489,7 @@ public class MainActivity extends android.app.Activity {
         new AlertDialog.Builder(this)
                 .setTitle(DevicePolicyHelper.isDeviceOwner(this) ? "严格模式已开启" : "系统级严格模式")
                 .setMessage((DevicePolicyHelper.isDeviceOwner(this)
-                        ? "当前设备已由专注守门管理。锁机将使用系统锁定任务，超额应用会被系统暂停。"
+                        ? "当前设备已由专注度卫士管理。锁机将使用系统锁定任务，超额应用会被系统暂停。"
                         : "仅在全新模拟器或已恢复出厂、未添加账号的专用设备上使用。安装调试版后，通过电脑执行：\n\n" + command)
                         + "\n\n设备所有者配置可能需要恢复出厂才能撤销，请勿在主力手机上尝试。")
                 .setPositiveButton(DevicePolicyHelper.isDeviceOwner(this) ? "知道了" : "复制命令", (dialog, which) -> {
@@ -426,20 +505,4 @@ public class MainActivity extends android.app.Activity {
                 .show();
     }
 
-    private boolean isAccessibilityEnabled() {
-        AccessibilityManager manager = (AccessibilityManager)
-                getSystemService(Context.ACCESSIBILITY_SERVICE);
-        if (manager == null) return false;
-        List<AccessibilityServiceInfo> enabled = manager.getEnabledAccessibilityServiceList(
-                AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
-        for (AccessibilityServiceInfo info : enabled) {
-            if (info.getResolveInfo() != null && info.getResolveInfo().serviceInfo != null
-                    && getPackageName().equals(info.getResolveInfo().serviceInfo.packageName)
-                    && FocusAccessibilityService.class.getName()
-                    .equals(info.getResolveInfo().serviceInfo.name)) {
-                return true;
-            }
-        }
-        return false;
-    }
 }
